@@ -19,6 +19,9 @@ export class AtrArrivalsPanel {
         this.response = null;
         this.receivedAt = 0;
         this.timers = [];
+        this.session = 0;
+        this.requestSequence = 0;
+        this.acceptedSequence = 0;
 
         this.element = document.createElement("div");
         this.element.className = "atr-panel";
@@ -48,6 +51,7 @@ export class AtrArrivalsPanel {
     }
 
     close() {
+        this.session++;
         this.timers.forEach(timer => clearInterval(timer));
         this.timers = [];
         this.stationId = null;
@@ -57,12 +61,16 @@ export class AtrArrivalsPanel {
     async refresh() {
         const stationId = this.stationId;
         if (!stationId) return;
+        const session = this.session;
+        const request = ++this.requestSequence;
         try {
             const response = await this.layer.fetchJson("/mtr/api/map/arrivals", {stationIdsHex: [stationId], maxCountPerPlatform: 5});
-            if (stationId !== this.stationId) return;
+            if (session !== this.session || request < this.acceptedSequence) return;
+            this.acceptedSequence = request;
             this.response = response;
             this.receivedAt = Date.now();
         } catch (e) {
+            if (session !== this.session || request < this.acceptedSequence) return;
             console.warn("ATR layer: arrivals failed", e);
         }
         this.render();
