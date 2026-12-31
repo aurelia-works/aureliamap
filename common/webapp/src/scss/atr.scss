@@ -63,10 +63,16 @@
   line-height: calc(0.9em * var(--atr-size, 1));
   font-weight: 700;
   text-align: center;
-  pointer-events: none;
+  pointer-events: auto;
+  cursor: pointer;
 
   &.atr-stopped {
     border-style: dashed;
+  }
+
+  &.atr-following {
+    box-shadow: 0 0 0 3px #fff, 0 0 10px rgba(0, 0, 0, 0.85);
+    transform: translate(-50%, -50%) scale(1.18);
   }
 }
 
@@ -622,6 +628,44 @@
   font-weight: 700;
   text-decoration: underline;
   cursor: pointer;
+}
+
+.atr-follow-chip {
+  position: fixed;
+  bottom: 1em;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.45em 0.55em 0.45em 0.8em;
+  border-left: 0.32em solid var(--atr-route, var(--theme-fg));
+  border-radius: 0.45em;
+  background: var(--theme-bg);
+  color: var(--theme-fg);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.48);
+  max-width: calc(100vw - 2em);
+}
+
+.atr-follow-info {
+  min-width: 0;
+}
+
+.atr-follow-title {
+  font-size: 0.9em;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.atr-follow-sub {
+  font-size: 0.76em;
+  color: var(--theme-fg-light);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 1024px) {

@@ -189,6 +189,31 @@
     <div v-if="atrUi.serverOffline" class="atr-offline-note" role="status">
       Train server unreachable — map still works
     </div>
+
+    <div
+      v-if="atrUi.followedTrain"
+      class="atr-follow-chip"
+      :style="{'--atr-route': atrUi.followedTrain.color}"
+      role="status"
+    >
+      <div class="atr-follow-info">
+        <div class="atr-follow-title">
+          {{ [atrUi.followedTrain.routeNumber, atrUi.followedTrain.routeName].filter(Boolean).join(' ') }}
+          → {{ atrUi.followedTrain.destination }}
+        </div>
+        <div class="atr-follow-sub">
+          <span v-if="atrUi.followedTrain.nextStation">Next: {{ atrUi.followedTrain.nextStation }} · </span>
+          {{ atrUi.followedTrain.suspended ? 'Held at depot' : (atrUi.followedTrain.moving ? 'Following live train' : 'Stopped at platform') }}
+        </div>
+      </div>
+      <button
+        type="button"
+        class="atr-icon-btn"
+        title="Stop following"
+        aria-label="Stop following train"
+        @click="stopFollowing"
+      >×</button>
+    </div>
   </div>
 </template>
 
@@ -378,6 +403,9 @@ export default {
       if (result.reason === "from-closed") return `${result.fromName} is closed.`;
       if (result.reason === "to-closed") return `No trip — ${result.toName} is closed.`;
       return `No trip from ${result.fromName} to ${result.toName}.`;
+    },
+    stopFollowing() {
+      this.$bluemap.atrLayer.stopFollowingTrain();
     },
   },
 };

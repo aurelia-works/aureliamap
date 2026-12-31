@@ -55,6 +55,10 @@ export class AtrLayer {
         this.dimensions = null;
         this.dimension = 0;
         this.trainMotion = new Map();
+        this.vehicleData = new Map();
+        this.followedTrainId = null;
+        this._followFlying = false;
+        this._lastFollowPos = null;
         this.timers = [];
         this.run = 0;
         this.tripDepartureSeq = 0;
@@ -62,6 +66,12 @@ export class AtrLayer {
         this.panel = new AtrArrivalsPanel(this);
 
         this.onClick = event => {
+            const trainEl = event.target.closest && event.target.closest(".atr-train");
+            if (trainEl && trainEl.dataset.id) {
+                event.stopPropagation();
+                this.followTrain(trainEl.dataset.id);
+                return;
+            }
             const element = event.target.closest && event.target.closest(".atr-station");
             if (!element) return;
             event.stopPropagation();
@@ -79,6 +89,11 @@ export class AtrLayer {
             this.panel.open(stationId);
         };
         document.addEventListener("click", this.onClick, true);
+        document.addEventListener("keydown", event => {
+            if (event.key === "Escape" && this.followedTrainId) {
+                this.stopFollowingTrain();
+            }
+        });
 
         this.animate = this.animate.bind(this);
         requestAnimationFrame(this.animate);
@@ -192,6 +207,7 @@ export class AtrLayer {
     flyTo(x, y, z, targetDistance = 200, duration = 550) {
         const cm = this.app.mapViewer && this.app.mapViewer.controlsManager;
         if (!cm) return;
+        this.stopFollowingTrain();
         if (this.app.viewAnimation) this.app.viewAnimation.cancel();
         if (this.app.mapControls && this.app.mapControls.stopFollowingPlayerMarker) {
             this.app.mapControls.stopFollowingPlayerMarker();
@@ -545,19 +561,22 @@ export class AtrLayer {
         const now = performance.now();
         const trains = {};
         const seen = new Set();
+        this.vehicleData.clear();
         vehicles.forEach(vehicle => {
             if (!vehicle.onRoute) return;
             seen.add(vehicle.id);
+            this.vehicleData.set(vehicle.id, vehicle);
             const [x, y, z] = vehicle.head;
             const color = settings.trainColor || `#${vehicle.color}`;
             const text = escapeHtml(vehicle.routeNumber || "");
+            const following = this.followedTrainId === vehicle.id;
             trains[vehicle.id] = {
                 type: "html",
                 classes: [],
                 label: `${pickName(vehicle.routeName, settings.nameMode)} to ${pickName(vehicle.destination, settings.nameMode)}`,
                 position: {x, y: y + 1, z},
                 anchor: {x: 0, y: 0},
-                html: `<div class="atr-train${vehicle.moving ? "" : " atr-stopped"}${vehicle.suspended ? " atr-suspended" : ""}" style="--atr-train:${vehicle.suspended ? "#888" : color};--atr-size:${settings.trainSize}" title="${escapeHtml((vehicle.suspended ? "Held at depot: " : "") + pickName(vehicle.destination, settings.nameMode))}">${text}</div>`,
+                html: `<div class="atr-train${vehicle.moving ? "" : " atr-stopped"}${vehicle.suspended ? " atr-suspended" : ""}${following ? " atr-following" : ""}" data-id="${escapeHtml(vehicle.id)}" style="--atr-train:${vehicle.suspended ? "#888" : color};--atr-size:${settings.trainSize}" title="${escapeHtml((vehicle.suspended ? "Held at depot: " : "") + pickName(vehicle.destination, settings.nameMode))}">${text}</div>`,
                 listed: false,
             };
             const motion = this.trainMotion.get(vehicle.id);
@@ -571,12 +590,86 @@ export class AtrLayer {
             }
         });
         [...this.trainMotion.keys()].forEach(id => seen.has(id) || this.trainMotion.delete(id));
+        if (this.followedTrainId) {
+            const followed = this.vehicleData.get(this.followedTrainId);
+            if (followed) {
+                this.updateFollowedTrainUi(followed);
+            } else {
+                this.stopFollowingTrain();
+            }
+        }
         this.trainSet.updateMarkersFromData(trains);
         // keep the interpolated position, not the jump updateFromData just made
         this.trainSet.markers.forEach((marker, id) => {
             const motion = this.trainMotion.get(id);
             if (motion) marker.position.copy(motion.current);
         });
+    }
+
+    updateFollowedTrainUi(vehicle) {
+        if (!this.ui || !vehicle) return;
+        const mode = this.settings.nameMode;
+        const nextStation = vehicle.nextStation ? pickName(vehicle.nextStation, mode) : "";
+        this.ui.followedTrain = {
+            id: vehicle.id,
+            routeName: pickName(vehicle.routeName, mode),
+            routeNumber: vehicle.routeNumber || "",
+            destination: pickName(vehicle.destination, mode),
+            nextStation,
+            color: vehicle.suspended ? "#888888" : (this.settings.trainColor || `#${vehicle.color}`),
+            moving: !!vehicle.moving,
+            suspended: !!vehicle.suspended,
+        };
+    }
+
+    followTrain(vehicleId) {
+        const vehicle = this.vehicleData.get(vehicleId);
+        const motion = this.trainMotion.get(vehicleId);
+        const cm = this.app.mapViewer && this.app.mapViewer.controlsManager;
+        if (!vehicle || !motion || !cm) return;
+
+        if (this.app.viewAnimation) this.app.viewAnimation.cancel();
+        if (this.app.mapControls && this.app.mapControls.stopFollowingPlayerMarker) {
+            this.app.mapControls.stopFollowingPlayerMarker();
+        }
+
+        this.followedTrainId = vehicleId;
+        this.updateFollowedTrainUi(vehicle);
+        this.drawVehicles([...this.vehicleData.values()]);
+
+        const startX = cm.position.x;
+        const startZ = cm.position.z;
+        const startDist = cm.distance;
+        const targetDist = Math.min(startDist, 180);
+        this._followFlying = true;
+
+        this.app.viewAnimation = animate(p => {
+            const ep = EasingFunctions.easeInOutQuad(p);
+            const cur = this.trainMotion.get(vehicleId);
+            const tx = cur ? cur.current.x : motion.current.x;
+            const tz = cur ? cur.current.z : motion.current.z;
+            cm.position.x = MathUtils.lerp(startX, tx, ep);
+            cm.position.z = MathUtils.lerp(startZ, tz, ep);
+            if (this.app.appState.controls.state !== "free") {
+                cm.distance = MathUtils.lerp(startDist, targetDist, ep);
+            }
+        }, 380, finished => {
+            this._followFlying = false;
+            if (finished && this.followedTrainId === vehicleId) {
+                this._lastFollowPos = new Vector3(cm.position.x, cm.position.y, cm.position.z);
+            }
+        });
+    }
+
+    stopFollowingTrain() {
+        if (!this.followedTrainId && !(this.ui && this.ui.followedTrain)) return;
+        this.followedTrainId = null;
+        this._followFlying = false;
+        this._lastFollowPos = null;
+        if (this.ui) this.ui.followedTrain = null;
+        if (typeof document !== "undefined") {
+            document.querySelectorAll(".atr-train.atr-following").forEach(el => el.classList.remove("atr-following"));
+        }
     }
 
     /**
@@ -591,6 +684,22 @@ export class AtrLayer {
             const marker = this.trainSet.markers.get(id);
             if (marker) marker.position.copy(motion.current);
         });
+        if (this.followedTrainId && !this._followFlying) {
+            const motion = this.trainMotion.get(this.followedTrainId);
+            const cm = this.app.mapViewer && this.app.mapViewer.controlsManager;
+            if (motion && cm) {
+                if (this._lastFollowPos &&
+                    (Math.abs(cm.position.x - this._lastFollowPos.x) > 1.5 ||
+                     Math.abs(cm.position.z - this._lastFollowPos.z) > 1.5)) {
+                    this.stopFollowingTrain();
+                } else {
+                    cm.position.x = motion.current.x;
+                    cm.position.z = motion.current.z;
+                    if (!this._lastFollowPos) this._lastFollowPos = new Vector3();
+                    this._lastFollowPos.set(cm.position.x, cm.position.y, cm.position.z);
+                }
+            }
+        }
         this.app.mapViewer.redraw();
     }
 }
