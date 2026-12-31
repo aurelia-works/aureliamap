@@ -12,6 +12,7 @@ import {AtrArrivalsPanel} from "./AtrArrivalsPanel";
 import {escapeHtml, pickName, routeKey} from "./AtrNames.mjs";
 import {splitShape} from "./AtrShape.mjs";
 import {collectPlaces, searchNetwork} from "./AtrSearch.mjs";
+import {matchNextDeparture, planTrip, resolveStationParam} from "./AtrTrips.mjs";
 
 export const ATR_MARKER_SETS = ["atr-lines", "atr-stations", "atr-trains"];
 
@@ -56,13 +57,26 @@ export class AtrLayer {
         this.trainMotion = new Map();
         this.timers = [];
         this.run = 0;
+        this.tripDepartureSeq = 0;
+        this.tripFromParamApplied = false;
         this.panel = new AtrArrivalsPanel(this);
 
         this.onClick = event => {
             const element = event.target.closest && event.target.closest(".atr-station");
             if (!element) return;
             event.stopPropagation();
-            this.panel.open(element.dataset.id);
+            const stationId = element.dataset.id;
+            if (this.ui && this.ui.pickTarget === "from") {
+                this.setTripFrom(stationId);
+                this.ui.pickTarget = this.ui.toId ? null : "to";
+                return;
+            }
+            if (this.ui && this.ui.pickTarget === "to") {
+                this.setTripTo(stationId);
+                this.ui.pickTarget = null;
+                return;
+            }
+            this.panel.open(stationId);
         };
         document.addEventListener("click", this.onClick, true);
 
@@ -144,6 +158,12 @@ export class AtrLayer {
                 this.ui.serverOffline = false;
                 this.ui.networkReady = true;
                 this.ui.networkVersion++;
+            }
+            if (!this.tripFromParamApplied) {
+                this.tripFromParamApplied = true;
+                this.applyTripFromUrl();
+            } else if (this.ui && this.ui.fromId && this.ui.toId) {
+                this.computeTrip(false);
             }
             this.drawNetwork();
         } catch (e) {
@@ -243,6 +263,168 @@ export class AtrLayer {
         }
     }
 
+    stationById(id) {
+        if (!this.network || !id) return null;
+        return this.network.stations.find(s => s.id === id) || null;
+    }
+
+    stationLabel(id) {
+        const s = this.stationById(id);
+        return s ? pickName(s.name, this.settings.nameMode) : "";
+    }
+
+    applyTripFromUrl() {
+        if (!this.network || !this.ui) return;
+        const params = new URLSearchParams(window.location.search);
+        const from = resolveStationParam(this.network, params.get("fromId"), params.get("from"), this.settings.nameMode);
+        const to = resolveStationParam(this.network, params.get("toId"), params.get("to"), this.settings.nameMode);
+        if (from) this.ui.fromId = from.id;
+        if (to) this.ui.toId = to.id;
+        if (from && to) {
+            this.computeTrip(true);
+        }
+    }
+
+    syncTripUrl() {
+        if (!this.ui || typeof window === "undefined" || !window.history) return;
+        const url = new URL(window.location.href);
+        const from = this.stationById(this.ui.fromId);
+        const to = this.stationById(this.ui.toId);
+        const nameMode = this.settings.nameMode;
+        const stations = (this.network && this.network.stations) || [];
+
+        const isDuplicateName = (station) => {
+            if (!station) return false;
+            const n = pickName(station.name, nameMode).toLowerCase();
+            return stations.filter(s => pickName(s.name, nameMode).toLowerCase() === n).length > 1;
+        };
+
+        if (from) {
+            url.searchParams.set("from", pickName(from.name, nameMode));
+            if (isDuplicateName(from)) url.searchParams.set("fromId", from.id);
+            else url.searchParams.delete("fromId");
+        } else {
+            url.searchParams.delete("from");
+            url.searchParams.delete("fromId");
+        }
+
+        if (to) {
+            url.searchParams.set("to", pickName(to.name, nameMode));
+            if (isDuplicateName(to)) url.searchParams.set("toId", to.id);
+            else url.searchParams.delete("toId");
+        } else {
+            url.searchParams.delete("to");
+            url.searchParams.delete("toId");
+        }
+
+        history.replaceState(undefined, undefined, url.pathname + url.search + url.hash);
+    }
+
+    setTripFrom(stationId) {
+        if (!this.ui) return;
+        this.ui.fromId = stationId || null;
+        this.syncTripUrl();
+        if (this.ui.fromId && this.ui.toId) {
+            this.panel.close();
+            this.computeTrip(true);
+        } else {
+            this.ui.tripResult = null;
+            this.ui.activeTrip = null;
+            this.ui.nextDeparture = null;
+            this.drawNetwork();
+        }
+    }
+
+    setTripTo(stationId) {
+        if (!this.ui) return;
+        this.ui.toId = stationId || null;
+        this.syncTripUrl();
+        if (this.ui.fromId && this.ui.toId) {
+            this.panel.close();
+            this.computeTrip(true);
+        } else {
+            this.ui.tripResult = null;
+            this.ui.activeTrip = null;
+            this.ui.nextDeparture = null;
+            this.drawNetwork();
+        }
+    }
+
+    swapTrip() {
+        if (!this.ui) return;
+        const prevFrom = this.ui.fromId;
+        this.ui.fromId = this.ui.toId;
+        this.ui.toId = prevFrom;
+        this.syncTripUrl();
+        if (this.ui.fromId && this.ui.toId) {
+            this.computeTrip(true);
+        } else {
+            this.ui.tripResult = null;
+            this.ui.activeTrip = null;
+            this.ui.nextDeparture = null;
+            this.drawNetwork();
+        }
+    }
+
+    clearTrip() {
+        if (!this.ui) return;
+        this.ui.fromId = null;
+        this.ui.toId = null;
+        this.ui.tripResult = null;
+        this.ui.activeTrip = null;
+        this.ui.nextDeparture = null;
+        this.ui.pickTarget = null;
+        this.tripDepartureSeq++;
+        this.syncTripUrl();
+        this.drawNetwork();
+    }
+
+    computeTrip(shouldFrame = true) {
+        if (!this.network || !this.ui || !this.ui.fromId || !this.ui.toId) return;
+        const result = planTrip(this.network, this.ui.fromId, this.ui.toId, {nameMode: this.settings.nameMode});
+        this.ui.tripResult = result;
+        this.ui.activeTrip = result.found && !result.sameStation ? result : null;
+        this.ui.nextDeparture = null;
+        this.drawNetwork();
+
+        if (this.ui.activeTrip) {
+            if (shouldFrame) {
+                const pts = [];
+                for (const leg of this.ui.activeTrip.legs) {
+                    if (leg.shapeSlice && leg.shapeSlice.length) {
+                        pts.push(...leg.shapeSlice);
+                    }
+                    for (const sid of leg.stops) {
+                        const st = this.stationById(sid);
+                        if (st && typeof st.x === "number" && typeof st.z === "number") {
+                            pts.push([st.x, 64, st.z]);
+                        }
+                    }
+                }
+                this.frameBounds(pts);
+            }
+            this.refreshTripDeparture();
+        }
+    }
+
+    async refreshTripDeparture() {
+        const trip = this.ui && this.ui.activeTrip;
+        if (!trip || !trip.legs || trip.legs.length === 0) return;
+        const seq = ++this.tripDepartureSeq;
+        try {
+            const response = await this.fetchJson("/mtr/api/map/arrivals", {
+                stationIdsHex: [trip.fromId],
+                maxCountPerPlatform: 5,
+            });
+            if (seq !== this.tripDepartureSeq) return;
+            const now = Date.now();
+            this.ui.nextDeparture = matchNextDeparture(response, now, now, trip.legs[0], this.settings.nameMode);
+        } catch (e) {
+            if (seq !== this.tripDepartureSeq) return;
+            this.ui.nextDeparture = null;
+        }
+    }
+
     /**
      * Re-applies every setting (called from the settings menu).
      */
@@ -269,6 +451,11 @@ export class AtrLayer {
         const settings = this.settings;
         const stationHeights = new Map();
         const lines = {};
+        const activeTrip = this.ui && this.ui.activeTrip;
+        const tripStationSet = activeTrip ? new Set(activeTrip.stationIds) : null;
+        const tripKeyStations = activeTrip
+            ? new Set([activeTrip.fromId, activeTrip.toId, ...activeTrip.legs.map(l => l.toId)])
+            : null;
 
         this.network.routes.forEach(route => {
             route.platforms.forEach(platform => {
@@ -277,8 +464,12 @@ export class AtrLayer {
                 stationHeights.set(platform.stationId, heights);
             });
             if (route.hidden || route.shape.length < 2) return;
-            if (!routeOnPlan(route)) return;
-            const color = route.suspended ? {r: 120, g: 120, b: 120} : hexToRgb(route.color);
+            if (!activeTrip && !routeOnPlan(route)) return;
+
+            const muted = !!activeTrip;
+            const color = muted || route.suspended ? {r: 128, g: 128, b: 128} : hexToRgb(route.color);
+            const baseOpacity = muted ? Math.min(0.24, settings.lineOpacity * 0.28) : settings.lineOpacity;
+            const baseWidth = muted ? Math.max(1.5, settings.lineWidth * 0.55) : settings.lineWidth;
             const label = (route.suspended ? "Suspended: " : "") + pickName(route.name, settings.nameMode);
             // where no rails were found between two platforms the server sends a straight line, which would cut across the map
             splitShape(route.shape, route.straight).forEach((run, index) => {
@@ -288,12 +479,30 @@ export class AtrLayer {
                     label,
                     position: {x: run.points[0][0], y: run.points[0][1], z: run.points[0][2]},
                     line: run.points.map(([x, y, z]) => ({x, y: y + 1, z})),
-                    lineWidth: run.straight ? Math.max(1, settings.lineWidth / 2) : settings.lineWidth,
-                    lineColor: {...color, a: run.straight ? settings.lineOpacity / 2 : settings.lineOpacity},
+                    lineWidth: run.straight ? Math.max(1, baseWidth / 2) : baseWidth,
+                    lineColor: {...color, a: run.straight ? baseOpacity / 2 : baseOpacity},
                     depthTest: false,
                 };
             });
         });
+
+        // Draw active trip legs in full colour on top of the stepped-back network
+        if (activeTrip && activeTrip.legs) {
+            activeTrip.legs.forEach((leg, index) => {
+                const pts = leg.shapeSlice;
+                if (!pts || pts.length < 2) return;
+                const color = hexToRgb(leg.color);
+                lines[`trip-leg-${index}`] = {
+                    type: "line",
+                    label: leg.routeName,
+                    position: {x: pts[0][0], y: pts[0][1], z: pts[0][2]},
+                    line: pts.map(([x, y, z]) => ({x, y: y + 1.5, z})),
+                    lineWidth: Math.max(settings.lineWidth + 1.5, settings.lineWidth * 1.45),
+                    lineColor: {...color, a: Math.min(1, Math.max(0.95, settings.lineOpacity))},
+                    depthTest: false,
+                };
+            });
+        }
 
         const routesById = new Map(this.network.routes.map(route => [route.id, route]));
         const stations = {};
@@ -304,16 +513,24 @@ export class AtrLayer {
             const dots = [...new Set(station.routes.map(id => routesById.get(id)).filter(route => route && !route.hidden).map(route => route.color))]
                 .map(color => `<i style="background:#${color}"></i>`).join("");
             const interchange = lineKeys.size >= 2;
+            const onTrip = !tripStationSet || tripStationSet.has(station.id);
+            const isKey = tripKeyStations && tripKeyStations.has(station.id);
             const y = heights.reduce((sum, value) => sum + value, 0) / heights.length;
+            const cls = [
+                "atr-station",
+                interchange ? "atr-interchange" : "",
+                activeTrip && !onTrip ? "atr-dimmed" : "",
+                isKey ? "atr-trip-key" : "",
+            ].filter(Boolean).join(" ");
             stations[station.id] = {
                 type: "html",
                 classes: [],
                 label: pickName(station.name, settings.nameMode),
                 position: {x: station.x, y: y + 2, z: station.z},
                 anchor: {x: 0, y: 0},
-                html: `<div class="atr-station${interchange ? " atr-interchange" : ""}" data-id="${station.id}" style="--atr-label:${settings.labelColor}">` +
+                html: `<div class="${cls}" data-id="${station.id}" style="--atr-label:${settings.labelColor}">` +
                     `<span class="atr-dots">${dots}</span><span class="atr-name">${escapeHtml(pickName(station.name, settings.nameMode))}</span></div>`,
-                maxDistance: (interchange ? 3000 : 1200) * settings.labelDistance,
+                maxDistance: (isKey ? 6000 : interchange ? 3000 : 1200) * settings.labelDistance,
                 listed: true,
             };
         });

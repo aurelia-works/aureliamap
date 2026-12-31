@@ -27,7 +27,13 @@ export class AtrArrivalsPanel {
         this.element.className = "atr-panel";
         this.element.hidden = true;
         this.element.addEventListener("click", event => {
-            if (event.target.closest(".atr-panel-close")) this.close();
+            if (event.target.closest(".atr-panel-close")) {
+                this.close();
+            } else if (event.target.closest(".atr-action-from") && this.layer.setTripFrom) {
+                this.layer.setTripFrom(this.stationId);
+            } else if (event.target.closest(".atr-action-to") && this.layer.setTripTo) {
+                this.layer.setTripTo(this.stationId);
+            }
             event.stopPropagation();
         });
         document.addEventListener("keydown", event => {
@@ -113,6 +119,10 @@ export class AtrArrivalsPanel {
                     ${otherNames.length ? `<div class="atr-panel-subtitle">${escapeHtml(otherNames.join(" · "))}</div>` : ""}
                 </div>
                 <button class="atr-panel-close" aria-label="Close">×</button>
+            </div>
+            <div class="atr-panel-actions">
+                <button type="button" class="atr-panel-action atr-action-from">From here</button>
+                <button type="button" class="atr-panel-action atr-action-to">To here</button>
             </div>${body}`;
     }
 }
