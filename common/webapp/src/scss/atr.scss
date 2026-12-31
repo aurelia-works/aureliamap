@@ -274,8 +274,8 @@
 .atr-top {
   position: fixed;
   top: 0.5em;
-  left: 9.5em;
-  width: min(24em, calc(100vw - 44em));
+  left: 8em;
+  width: min(24em, calc(100vw - 42em));
   min-width: 15em;
   z-index: 90000;
   pointer-events: none;
@@ -580,10 +580,26 @@
   border-left: 0.28em solid var(--atr-route, var(--theme-fg-light));
 }
 
-.atr-trip-change {
-  font-size: 0.76em;
+.atr-trip-change-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  font-size: 0.78em;
   color: var(--theme-fg-light);
-  margin-bottom: 0.15em;
+  padding: 0.1em 0 0.1em 0.05em;
+
+  strong {
+    color: var(--theme-fg);
+    font-weight: 600;
+  }
+}
+
+.atr-change-dot {
+  width: 0.45em;
+  height: 0.45em;
+  border-radius: 50%;
+  border: 1.5px solid var(--theme-fg-light);
+  flex-shrink: 0;
 }
 
 .atr-leg-head {

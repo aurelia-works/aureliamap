@@ -152,19 +152,22 @@
             <span v-if="atrUi.nextDeparture.scheduled"> (scheduled)</span>
           </div>
           <ol class="atr-trip-legs">
-            <li
-              v-for="(leg, i) in atrUi.tripResult.legs"
-              :key="leg.routeId + '-' + i"
-              class="atr-trip-leg"
-              :style="{'--atr-route': '#' + leg.color}"
-            >
-              <div v-if="i > 0" class="atr-trip-change">Change at {{ leg.fromName }}</div>
-              <div class="atr-leg-head">
-                <span class="atr-leg-line">{{ [leg.routeNumber, leg.routeName].filter(Boolean).join(' ') }}</span>
-                <span class="atr-leg-stops">{{ leg.stopCount }} {{ leg.stopCount === 1 ? 'stop' : 'stops' }}</span>
-              </div>
-              <div class="atr-leg-endpoints">{{ leg.fromName }} → {{ leg.toName }}</div>
-            </li>
+            <template v-for="(leg, i) in atrUi.tripResult.legs" :key="leg.routeId + '-' + i">
+              <li v-if="i > 0" class="atr-trip-change-row">
+                <span class="atr-change-dot" aria-hidden="true"></span>
+                <span>Change at <strong>{{ leg.fromName }}</strong></span>
+              </li>
+              <li
+                class="atr-trip-leg"
+                :style="{'--atr-route': '#' + leg.color}"
+              >
+                <div class="atr-leg-head">
+                  <span class="atr-leg-line">{{ [leg.routeNumber, leg.routeName].filter(Boolean).join(' ') }}</span>
+                  <span class="atr-leg-stops">{{ leg.stopCount }} {{ leg.stopCount === 1 ? 'stop' : 'stops' }}</span>
+                </div>
+                <div class="atr-leg-endpoints">{{ leg.fromName }} → {{ leg.toName }}</div>
+              </li>
+            </template>
           </ol>
         </template>
 

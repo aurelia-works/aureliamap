@@ -260,9 +260,18 @@ export class AtrLayer {
         const cx = (minX + maxX) / 2;
         const cz = (minZ + maxZ) / 2;
         const cy = countY ? sumY / countY : 64;
-        const span = Math.max(maxX - minX, maxZ - minZ);
-        const targetDist = Math.max(200, span * 1.35 + 140);
-        this.flyTo(cx, cy, cz, targetDist, duration);
+        const dx = maxX - minX;
+        const dz = maxZ - minZ;
+        const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+        const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+        const aspect = vw / Math.max(1, vh);
+        const horizSpan = aspect < 1 ? dx / Math.max(0.45, aspect) : dx;
+        const span = Math.max(horizSpan, dz * 1.15);
+        const padFactor = aspect < 1 ? 1.55 : 1.35;
+        const targetDist = Math.max(220, span * padFactor + 180);
+        // On mobile portrait, shift target slightly north so the trip sits cleanly below the top card
+        const zOffset = aspect < 1 ? -span * 0.12 : 0;
+        this.flyTo(cx, cy, cz + zOffset, targetDist, duration);
     }
 
     selectSearchResult(item) {
@@ -297,7 +306,13 @@ export class AtrLayer {
         if (from) this.ui.fromId = from.id;
         if (to) this.ui.toId = to.id;
         if (from && to) {
-            this.computeTrip(true);
+            this.computeTrip(false);
+            // Wait a tick so BlueMapApp.loadPageAddress finishes setting initial coordinates before framing
+            setTimeout(() => {
+                if (this.ui && this.ui.activeTrip) {
+                    this.frameTrip(this.ui.activeTrip);
+                }
+            }, 80);
         }
     }
 
@@ -395,6 +410,23 @@ export class AtrLayer {
         this.drawNetwork();
     }
 
+    frameTrip(trip) {
+        if (!trip || !trip.legs) return;
+        const pts = [];
+        for (const leg of trip.legs) {
+            if (leg.shapeSlice && leg.shapeSlice.length) {
+                pts.push(...leg.shapeSlice);
+            }
+            for (const sid of leg.stops) {
+                const st = this.stationById(sid);
+                if (st && typeof st.x === "number" && typeof st.z === "number") {
+                    pts.push([st.x, 64, st.z]);
+                }
+            }
+        }
+        this.frameBounds(pts);
+    }
+
     computeTrip(shouldFrame = true) {
         if (!this.network || !this.ui || !this.ui.fromId || !this.ui.toId) return;
         const result = planTrip(this.network, this.ui.fromId, this.ui.toId, {nameMode: this.settings.nameMode});
@@ -405,19 +437,7 @@ export class AtrLayer {
 
         if (this.ui.activeTrip) {
             if (shouldFrame) {
-                const pts = [];
-                for (const leg of this.ui.activeTrip.legs) {
-                    if (leg.shapeSlice && leg.shapeSlice.length) {
-                        pts.push(...leg.shapeSlice);
-                    }
-                    for (const sid of leg.stops) {
-                        const st = this.stationById(sid);
-                        if (st && typeof st.x === "number" && typeof st.z === "number") {
-                            pts.push([st.x, 64, st.z]);
-                        }
-                    }
-                }
-                this.frameBounds(pts);
+                this.frameTrip(this.ui.activeTrip);
             }
             this.refreshTripDeparture();
         }
@@ -480,7 +500,7 @@ export class AtrLayer {
                 stationHeights.set(platform.stationId, heights);
             });
             if (route.hidden || route.shape.length < 2) return;
-            if (!activeTrip && !routeOnPlan(route)) return;
+            if (!activeTrip && !(this.ui && this.ui.tripResult) && !routeOnPlan(route)) return;
 
             const muted = !!activeTrip;
             const color = muted || route.suspended ? {r: 128, g: 128, b: 128} : hexToRgb(route.color);
@@ -546,7 +566,7 @@ export class AtrLayer {
                 anchor: {x: 0, y: 0},
                 html: `<div class="${cls}" data-id="${station.id}" style="--atr-label:${settings.labelColor}">` +
                     `<span class="atr-dots">${dots}</span><span class="atr-name">${escapeHtml(pickName(station.name, settings.nameMode))}</span></div>`,
-                maxDistance: (isKey ? 6000 : interchange ? 3000 : 1200) * settings.labelDistance,
+                maxDistance: (isKey ? 25000 : interchange ? 3000 : 1200) * settings.labelDistance,
                 listed: true,
             };
         });

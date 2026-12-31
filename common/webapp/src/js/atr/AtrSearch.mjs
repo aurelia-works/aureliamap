@@ -188,13 +188,15 @@ export function collectPlaces(markerRoot, skipSets = new Set(["atr-lines", "atr-
     function walk(set, parentLabel) {
         if (!set || skipSets.has(set.id)) return;
         const setLabel = set.label || parentLabel || "";
-        for (const marker of set.markers || []) {
-            const label = String(marker.label || "").trim();
-            const pos = marker.position;
+        const markersList = set.markers instanceof Map ? set.markers.values() : (set.markers || []);
+        for (const marker of markersList) {
+            const data = marker && marker.data ? marker.data : marker;
+            const label = String((data && data.label) || "").trim();
+            const pos = data && data.position;
             if (!label || !pos || typeof pos.x !== "number" || typeof pos.z !== "number") continue;
             places.push({
                 type: "place",
-                id: `${set.id}:${marker.id}`,
+                id: `${set.id}:${data.id}`,
                 name: label,
                 subtitle: setLabel,
                 x: pos.x,
@@ -202,8 +204,9 @@ export function collectPlaces(markerRoot, skipSets = new Set(["atr-lines", "atr-
                 z: pos.z,
             });
         }
-        for (const child of set.markerSets || []) {
-            walk(child, setLabel);
+        const setsList = set.markerSets instanceof Map ? set.markerSets.values() : (set.markerSets || []);
+        for (const child of setsList) {
+            walk(child && child.data ? child.data : child, setLabel);
         }
     }
 
