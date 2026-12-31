@@ -3,6 +3,7 @@
     <FreeFlightMobileControls v-if="mapViewer.mapState === 'loaded' && appState.controls.state === 'free'" />
     <ZoomButtons v-if="showMapMenu && appState.controls.showZoomButtons && appState.controls.state !== 'free'" />
     <ControlBar />
+    <AtrTopBar v-if="showMapMenu && appState.atr.enabled" />
     <div v-if="mapViewer.mapState !== 'loaded'" class="map-state-message">{{ $t("map." + mapViewer.mapState) }}</div>
     <MainMenu :menu="appState.menu" />
   </div>
@@ -10,6 +11,7 @@
 
 <script>
 import ControlBar from "./components/ControlBar/ControlBar.vue";
+import AtrTopBar from "./components/AtrTopBar.vue";
 import MainMenu from "./components/Menu/MainMenu.vue";
 import FreeFlightMobileControls from "./components/Controls/FreeFlightMobileControls.vue";
 import ZoomButtons from "./components/Controls/ZoomButtons.vue";
@@ -20,6 +22,7 @@ export default {
     FreeFlightMobileControls,
     MainMenu,
     ControlBar,
+    AtrTopBar,
     ZoomButtons
   },
   computed: {

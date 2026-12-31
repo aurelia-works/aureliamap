@@ -6,10 +6,12 @@
  *   /mtr/api/map/arrivals  arrivals at a station (MTR core)
  */
 import {MarkerSet} from "../markers/MarkerSet";
-import {Vector3} from "three";
+import {MathUtils, Vector3} from "three";
+import {animate, EasingFunctions} from "../util/Utils";
 import {AtrArrivalsPanel} from "./AtrArrivalsPanel";
 import {escapeHtml, pickName, routeKey} from "./AtrNames.mjs";
 import {splitShape} from "./AtrShape.mjs";
+import {collectPlaces, searchNetwork} from "./AtrSearch.mjs";
 
 export const ATR_MARKER_SETS = ["atr-lines", "atr-stations", "atr-trains"];
 
@@ -41,6 +43,7 @@ export class AtrLayer {
     constructor(app) {
         this.app = app;
         this.settings = app.appState.atr;
+        this.ui = app.appState.atrUi;
         Object.assign(this.settings, ATR_DEFAULTS, loadSettings());
 
         this.lineSet = new MarkerSet("atr-lines", {label: "ATR lines", toggleable: false, sorting: -30});
@@ -87,6 +90,10 @@ export class AtrLayer {
         this.trainSet.updateMarkersFromData({});
         this.trainMotion.clear();
         this.network = null;
+        if (this.ui) {
+            this.ui.networkReady = false;
+            this.ui.serverOffline = false;
+        }
         this.applyVisibility();
         if (!map || !this.settings.enabled) return;
 
@@ -98,6 +105,7 @@ export class AtrLayer {
             this.dimension = Math.max(0, this.dimensions.indexOf(dimensionOfMap(map.data.id)));
         } catch (e) {
             console.warn("ATR layer: no ATR server at " + this.apiUrl, e);
+            if (this.ui) this.ui.serverOffline = true;
             return;
         }
 
@@ -132,9 +140,15 @@ export class AtrLayer {
         try {
             const response = await this.fetchJson("/atr/api/map/network");
             this.network = response.data;
+            if (this.ui) {
+                this.ui.serverOffline = false;
+                this.ui.networkReady = true;
+                this.ui.networkVersion++;
+            }
             this.drawNetwork();
         } catch (e) {
             console.warn("ATR layer: network update failed", e);
+            if (this.ui) this.ui.serverOffline = true;
         }
     }
 
@@ -142,9 +156,90 @@ export class AtrLayer {
         if (!this.settings.enabled || !this.settings.trains) return;
         try {
             const response = await this.fetchJson("/atr/api/map/vehicles");
+            if (this.ui) this.ui.serverOffline = false;
             this.drawVehicles(response.data.vehicles);
         } catch (e) {
             console.warn("ATR layer: vehicle update failed", e);
+            if (this.ui) this.ui.serverOffline = true;
+        }
+    }
+
+    search(query, limit = 10) {
+        const places = collectPlaces(this.app.mapViewer && this.app.mapViewer.markers && this.app.mapViewer.markers.data);
+        return searchNetwork(query, this.network, places, this.settings.nameMode, limit);
+    }
+
+    flyTo(x, y, z, targetDistance = 200, duration = 550) {
+        const cm = this.app.mapViewer && this.app.mapViewer.controlsManager;
+        if (!cm) return;
+        if (this.app.viewAnimation) this.app.viewAnimation.cancel();
+        if (this.app.mapControls && this.app.mapControls.stopFollowingPlayerMarker) {
+            this.app.mapControls.stopFollowingPlayerMarker();
+        }
+
+        const startX = cm.position.x;
+        const startY = cm.position.y;
+        const startZ = cm.position.z;
+        const startDist = cm.distance;
+        const minDist = this.app.mapControls ? this.app.mapControls.minDistance : 5;
+        const maxDist = this.app.mapControls ? this.app.mapControls.maxDistance : 100000;
+        const clampedDist = MathUtils.clamp(targetDistance, minDist, maxDist);
+
+        this.app.viewAnimation = animate(p => {
+            const ep = EasingFunctions.easeInOutQuad(p);
+            cm.position.x = MathUtils.lerp(startX, x, ep);
+            cm.position.z = MathUtils.lerp(startZ, z, ep);
+            if (this.app.appState.controls.state === "free" && typeof y === "number") {
+                cm.position.y = MathUtils.lerp(startY, y + 6, ep);
+            }
+            if (this.app.appState.controls.state !== "free") {
+                cm.distance = MathUtils.lerp(startDist, clampedDist, ep);
+            }
+        }, duration, finished => {
+            if (finished) {
+                this.app.updatePageAddress();
+                this.app.mapViewer.updateLoadedMapArea();
+            }
+        });
+    }
+
+    frameBounds(points, duration = 600) {
+        if (!points || points.length === 0) return;
+        let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity, sumY = 0, countY = 0;
+        for (const pt of points) {
+            const x = Array.isArray(pt) ? pt[0] : pt.x;
+            const y = Array.isArray(pt) ? pt[1] : pt.y;
+            const z = Array.isArray(pt) ? pt[2] : pt.z;
+            if (typeof x !== "number" || typeof z !== "number") continue;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (z < minZ) minZ = z;
+            if (z > maxZ) maxZ = z;
+            if (typeof y === "number") {
+                sumY += y;
+                countY++;
+            }
+        }
+        if (!Number.isFinite(minX)) return;
+        const cx = (minX + maxX) / 2;
+        const cz = (minZ + maxZ) / 2;
+        const cy = countY ? sumY / countY : 64;
+        const span = Math.max(maxX - minX, maxZ - minZ);
+        const targetDist = Math.max(200, span * 1.35 + 140);
+        this.flyTo(cx, cy, cz, targetDist, duration);
+    }
+
+    selectSearchResult(item) {
+        if (!item) return;
+        if (item.type === "station") {
+            this.flyTo(item.x, item.y, item.z, 190);
+            this.panel.open(item.id);
+        } else if (item.type === "line") {
+            if (item.points && item.points.length) {
+                this.frameBounds(item.points);
+            }
+        } else if (item.type === "place") {
+            this.flyTo(item.x, item.y, item.z, 180);
         }
     }
 

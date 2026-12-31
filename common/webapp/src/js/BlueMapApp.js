@@ -110,7 +110,19 @@ export class BlueMapApp {
                 clipboard: true
             },
             debug: false,
-            atr: {}
+            atr: {},
+            atrUi: {
+                networkReady: false,
+                networkVersion: 0,
+                serverOffline: false,
+                fromId: null,
+                toId: null,
+                activeTrip: null,
+                tripResult: null,
+                nextDeparture: null,
+                pickTarget: null,
+                followedTrain: null,
+            }
         });
 
         // close SSE connection when the page is closed
