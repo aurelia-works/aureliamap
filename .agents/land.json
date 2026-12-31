@@ -1,0 +1,31 @@
+{
+  "trunk": "main",
+  "core": [
+    "aurelia/aureliamap.sh",
+    "common/webapp/package.json",
+    "common/webapp/package-lock.json",
+    "common/webapp/vite.config.js",
+    "buildSrc/*",
+    "settings.gradle.kts"
+  ],
+  "tests": [
+    "common/webapp/test/*",
+    "*.test.mjs",
+    "*.test.js",
+    "core/src/test/*",
+    "*Test.java"
+  ],
+  "plant": [
+    {
+      "files": ["common/webapp/src/js/atr/*.mjs", "common/webapp/src/js/atr/*.js"],
+      "run": ["npm", "test"],
+      "cwd": "common/webapp",
+      "timeout": 120
+    }
+  ],
+  "gate": [
+    {"run": ["npm", "ci", "--prefer-offline", "--no-audit", "--no-fund"], "cwd": "common/webapp", "timeout": 300},
+    {"run": ["npm", "run", "build"], "cwd": "common/webapp", "timeout": 300},
+    {"run": ["npm", "test"], "cwd": "common/webapp", "count": "pass (\\d+)", "min": 37, "timeout": 120}
+  ]
+}
