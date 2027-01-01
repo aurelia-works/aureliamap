@@ -9,7 +9,7 @@ import {MarkerSet} from "../markers/MarkerSet";
 import {MathUtils, Vector3} from "three";
 import {animate, EasingFunctions} from "../util/Utils";
 import {AtrArrivalsPanel} from "./AtrArrivalsPanel";
-import {escapeHtml, pickName, routeKey} from "./AtrNames.mjs";
+import {escapeHtml, markerLabel, pickName, routeKey} from "./AtrNames.mjs";
 import {splitShape} from "./AtrShape.mjs";
 import {collectPlaces, searchNetwork} from "./AtrSearch.mjs";
 import {matchNextDeparture, planTrip, resolveStationParam} from "./AtrTrips.mjs";
@@ -19,6 +19,7 @@ export const ATR_MARKER_SETS = ["atr-lines", "atr-stations", "atr-trains"];
 const STORAGE_KEY = "aureliamap-atr";
 const NETWORK_INTERVAL = 60 * 1000;
 const VEHICLES_INTERVAL = 1000;
+const DEPARTURES_INTERVAL = 10 * 1000;
 
 export const ATR_DEFAULTS = Object.freeze({
     enabled: true,
@@ -61,7 +62,7 @@ export class AtrLayer {
         this._lastFollowPos = null;
         this.timers = [];
         this.run = 0;
-        this.tripDepartureSeq = 0;
+        this.departures = null;
         this.tripFromParamApplied = false;
         this.panel = new AtrArrivalsPanel(this);
 
@@ -131,14 +132,19 @@ export class AtrLayer {
                 const response = await this.fetchJson("/mtr/api/map/stations-and-routes");
                 this.dimensions = response.data.dimensions || [];
             }
-            this.dimension = Math.max(0, this.dimensions.indexOf(dimensionOfMap(map.data.id)));
+            if (run !== this.run) return;
+            const dimension = Math.max(0, this.dimensions.indexOf(dimensionOfMap(map.data.id)));
+            const moved = dimension !== this.dimension;
+            this.dimension = dimension;
+            // stations of another dimension are not on this map
+            if (moved && this.tripFromParamApplied) this.clearTrip();
         } catch (e) {
+            if (run !== this.run) return;
             console.warn("ATR layer: no ATR server at " + this.apiUrl, e);
-            if (this.ui) this.ui.serverOffline = true;
+            if (this.markOffline()) this.timers.push(setInterval(() => this.setMap(map), NETWORK_INTERVAL));
             return;
         }
 
-        if (run !== this.run) return;
         await this.updateNetwork();
         await this.updateVehicles();
         if (run !== this.run) return;
@@ -150,6 +156,17 @@ export class AtrLayer {
         this.run++;
         this.timers.forEach(timer => clearInterval(timer));
         this.timers = [];
+        this.stopDepartures();
+    }
+
+    /**
+     * Says so only where a train server belongs: one that answered before, or one that somebody set. Most BlueMap servers have no railway.
+     * @returns {boolean} whether there should be one
+     */
+    markOffline() {
+        const expected = !!this.ui && (this.ui.available || !!this.settings.apiUrl || new URLSearchParams(window.location.search).has("atr"));
+        if (expected) this.ui.serverOffline = true;
+        return expected;
     }
 
     setById(id) {
@@ -172,6 +189,7 @@ export class AtrLayer {
             if (this.ui) {
                 this.ui.serverOffline = false;
                 this.ui.networkReady = true;
+                this.ui.available = this.network.stations.length > 0;
                 this.ui.networkVersion++;
             }
             if (!this.tripFromParamApplied) {
@@ -183,7 +201,7 @@ export class AtrLayer {
             this.drawNetwork();
         } catch (e) {
             console.warn("ATR layer: network update failed", e);
-            if (this.ui) this.ui.serverOffline = true;
+            this.markOffline();
         }
     }
 
@@ -195,7 +213,7 @@ export class AtrLayer {
             this.drawVehicles(response.data.vehicles);
         } catch (e) {
             console.warn("ATR layer: vehicle update failed", e);
-            if (this.ui) this.ui.serverOffline = true;
+            this.markOffline();
         }
     }
 
@@ -267,11 +285,13 @@ export class AtrLayer {
         const aspect = vw / Math.max(1, vh);
         const horizSpan = aspect < 1 ? dx / Math.max(0.45, aspect) : dx;
         const span = Math.max(horizSpan, dz * 1.15);
-        const padFactor = aspect < 1 ? 1.55 : 1.35;
+        const padFactor = aspect < 1 ? 2 : 1.35;
         const targetDist = Math.max(220, span * padFactor + 180);
+        // names stand to the right of their dot, which on a phone takes a third of the width
+        const xOffset = aspect < 1 ? span * 0.22 : 0;
         // On mobile portrait, shift target slightly north so the trip sits cleanly below the top card
         const zOffset = aspect < 1 ? -span * 0.12 : 0;
-        this.flyTo(cx, cy, cz + zOffset, targetDist, duration);
+        this.flyTo(cx + xOffset, cy, cz + zOffset, targetDist, duration);
     }
 
     selectSearchResult(item) {
@@ -361,7 +381,7 @@ export class AtrLayer {
         } else {
             this.ui.tripResult = null;
             this.ui.activeTrip = null;
-            this.ui.nextDeparture = null;
+            this.stopDepartures();
             this.drawNetwork();
         }
     }
@@ -376,7 +396,7 @@ export class AtrLayer {
         } else {
             this.ui.tripResult = null;
             this.ui.activeTrip = null;
-            this.ui.nextDeparture = null;
+            this.stopDepartures();
             this.drawNetwork();
         }
     }
@@ -392,7 +412,7 @@ export class AtrLayer {
         } else {
             this.ui.tripResult = null;
             this.ui.activeTrip = null;
-            this.ui.nextDeparture = null;
+            this.stopDepartures();
             this.drawNetwork();
         }
     }
@@ -403,9 +423,8 @@ export class AtrLayer {
         this.ui.toId = null;
         this.ui.tripResult = null;
         this.ui.activeTrip = null;
-        this.ui.nextDeparture = null;
         this.ui.pickTarget = null;
-        this.tripDepartureSeq++;
+        this.stopDepartures();
         this.syncTripUrl();
         this.drawNetwork();
     }
@@ -432,33 +451,52 @@ export class AtrLayer {
         const result = planTrip(this.network, this.ui.fromId, this.ui.toId, {nameMode: this.settings.nameMode});
         this.ui.tripResult = result;
         this.ui.activeTrip = result.found && !result.sameStation ? result : null;
-        this.ui.nextDeparture = null;
         this.drawNetwork();
-
-        if (this.ui.activeTrip) {
-            if (shouldFrame) {
-                this.frameTrip(this.ui.activeTrip);
-            }
-            this.refreshTripDeparture();
-        }
+        if (shouldFrame && this.ui.activeTrip) this.frameTrip(this.ui.activeTrip);
+        this.startDepartures();
     }
 
-    async refreshTripDeparture() {
-        const trip = this.ui && this.ui.activeTrip;
-        if (!trip || !trip.legs || trip.legs.length === 0) return;
-        const seq = ++this.tripDepartureSeq;
-        try {
-            const response = await this.fetchJson("/mtr/api/map/arrivals", {
-                stationIdsHex: [trip.fromId],
-                maxCountPerPlatform: 5,
-            });
-            if (seq !== this.tripDepartureSeq) return;
-            const now = Date.now();
-            this.ui.nextDeparture = matchNextDeparture(response, now, now, trip.legs[0], this.settings.nameMode);
-        } catch (e) {
-            if (seq !== this.tripDepartureSeq) return;
-            this.ui.nextDeparture = null;
+    /**
+     * Keeps "Next train" true: asks the server every 10 s and counts down in between, also while the server is away.
+     */
+    startDepartures() {
+        const trip = this.ui.activeTrip;
+        const key = trip && `${trip.fromId} ${trip.legs[0].routeId}`;
+        if (key && this.departures && this.departures.key === key) {
+            this.departures.leg = trip.legs[0];
+            return;
         }
+        this.stopDepartures();
+        if (!key) return;
+        const departures = this.departures = {key, stationId: trip.fromId, leg: trip.legs[0], response: null, receivedAt: 0, sequence: 0, accepted: 0, timers: []};
+        this.refreshDepartures(departures);
+        departures.timers.push(setInterval(() => this.refreshDepartures(departures), DEPARTURES_INTERVAL));
+        departures.timers.push(setInterval(() => this.showDeparture(departures), 1000));
+    }
+
+    stopDepartures() {
+        if (this.departures) this.departures.timers.forEach(timer => clearInterval(timer));
+        this.departures = null;
+        if (this.ui) this.ui.nextDeparture = null;
+    }
+
+    async refreshDepartures(departures) {
+        const request = ++departures.sequence;
+        try {
+            const response = await this.fetchJson("/mtr/api/map/arrivals", {stationIdsHex: [departures.stationId], maxCountPerPlatform: 5});
+            if (request < departures.accepted) return;
+            departures.accepted = request;
+            departures.response = response;
+            departures.receivedAt = Date.now();
+        } catch (e) {
+            console.warn("ATR layer: departures failed", e);
+        }
+        this.showDeparture(departures);
+    }
+
+    showDeparture(departures) {
+        if (departures !== this.departures) return;
+        this.ui.nextDeparture = matchNextDeparture(departures.response, departures.receivedAt, Date.now(), departures.leg, this.settings.nameMode);
     }
 
     /**
@@ -506,7 +544,7 @@ export class AtrLayer {
             const color = muted || route.suspended ? {r: 128, g: 128, b: 128} : hexToRgb(route.color);
             const baseOpacity = muted ? Math.min(0.24, settings.lineOpacity * 0.28) : settings.lineOpacity;
             const baseWidth = muted ? Math.max(1.5, settings.lineWidth * 0.55) : settings.lineWidth;
-            const label = (route.suspended ? "Suspended: " : "") + pickName(route.name, settings.nameMode);
+            const label = markerLabel((route.suspended ? "Suspended: " : "") + pickName(route.name, settings.nameMode));
             // where no rails were found between two platforms the server sends a straight line, which would cut across the map
             splitShape(route.shape, route.straight).forEach((run, index) => {
                 if (run.straight && !settings.straightLines) return;
@@ -530,7 +568,7 @@ export class AtrLayer {
                 const color = hexToRgb(leg.color);
                 lines[`trip-leg-${index}`] = {
                     type: "line",
-                    label: leg.routeName,
+                    label: markerLabel(leg.routeName),
                     position: {x: pts[0][0], y: pts[0][1], z: pts[0][2]},
                     line: pts.map(([x, y, z]) => ({x, y: y + 1.5, z})),
                     lineWidth: Math.max(settings.lineWidth + 1.5, settings.lineWidth * 1.45),
@@ -581,6 +619,7 @@ export class AtrLayer {
         const now = performance.now();
         const trains = {};
         const seen = new Set();
+        const tripRoutes = this.ui && this.ui.activeTrip ? new Set(this.ui.activeTrip.routeIds) : null;
         this.vehicleData.clear();
         vehicles.forEach(vehicle => {
             if (!vehicle.onRoute) return;
@@ -596,7 +635,7 @@ export class AtrLayer {
                 label: `${pickName(vehicle.routeName, settings.nameMode)} to ${pickName(vehicle.destination, settings.nameMode)}`,
                 position: {x, y: y + 1, z},
                 anchor: {x: 0, y: 0},
-                html: `<div class="atr-train${vehicle.moving ? "" : " atr-stopped"}${vehicle.suspended ? " atr-suspended" : ""}${following ? " atr-following" : ""}" data-id="${escapeHtml(vehicle.id)}" style="--atr-train:${vehicle.suspended ? "#888" : color};--atr-size:${settings.trainSize}" title="${escapeHtml((vehicle.suspended ? "Held at depot: " : "") + pickName(vehicle.destination, settings.nameMode))}">${text}</div>`,
+                html: `<div class="atr-train${vehicle.moving ? "" : " atr-stopped"}${vehicle.suspended ? " atr-suspended" : ""}${following ? " atr-following" : ""}${tripRoutes && !following && !tripRoutes.has(vehicle.routeId) ? " atr-dimmed" : ""}" data-id="${escapeHtml(vehicle.id)}" style="--atr-train:${vehicle.suspended ? "#888" : color};--atr-size:${settings.trainSize}" title="${escapeHtml((vehicle.suspended ? "Held at depot: " : "") + pickName(vehicle.destination, settings.nameMode))}">${text}</div>`,
                 listed: false,
             };
             const motion = this.trainMotion.get(vehicle.id);

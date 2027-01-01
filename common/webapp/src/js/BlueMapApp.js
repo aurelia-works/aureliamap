@@ -112,6 +112,7 @@ export class BlueMapApp {
             debug: false,
             atr: {},
             atrUi: {
+                available: false,
                 networkReady: false,
                 networkVersion: 0,
                 serverOffline: false,

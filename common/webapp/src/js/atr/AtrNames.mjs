@@ -26,6 +26,13 @@ export function routeKey(route) {
     return String(route.name || "").split("||")[0] + "#" + route.color;
 }
 
+/**
+ * A marker label is put into the page as HTML. Only "<" can start a tag, and the marker list shows the rest as it is written.
+ */
+export function markerLabel(text) {
+    return String(text).replace(/</g, "&lt;");
+}
+
 export function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 }

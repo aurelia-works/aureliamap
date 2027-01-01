@@ -55,7 +55,7 @@ function makeNetwork() {
     };
 }
 
-test("one line direct trip with grounded about-time estimate", () => {
+test("one line direct trip, without a time that was only worked out from the distance", () => {
     const trip = planTrip(makeNetwork(), "A", "C");
     assert.equal(trip.found, true);
     assert.equal(trip.changes, 0);
@@ -64,7 +64,7 @@ test("one line direct trip with grounded about-time estimate", () => {
     assert.equal(trip.legs[0].routeName, "Red Line");
     assert.deepEqual(trip.legs[0].stops, ["A", "B", "C"]);
     assert.ok(trip.estimateSeconds > 0);
-    assert.match(trip.aboutText, /^about \d+ min$/);
+    assert.equal(trip.aboutText, null);
 });
 
 test("one change and two changes", () => {

@@ -1,6 +1,6 @@
 <template>
   <div class="atr-top" @keydown.stop @keyup.stop>
-    <div class="atr-bar" :class="{'atr-bar-open': showDropdown || tripMode}">
+    <div v-if="atrUi.available" class="atr-bar" :class="{'atr-bar-open': showDropdown || tripMode}">
       <!-- Single-bar search mode -->
       <div v-if="!tripMode" class="atr-search-row">
         <svg class="atr-search-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -139,7 +139,7 @@
       <!-- Trip itinerary -->
       <div v-if="tripMode && atrUi.tripResult && !showDropdown" class="atr-trip-body">
         <template v-if="atrUi.tripResult.found && !atrUi.tripResult.sameStation">
-          <div class="atr-trip-summary">
+          <div class="atr-trip-summary" :class="{'atr-no-time': !atrUi.tripResult.aboutText}">
             <span v-if="atrUi.tripResult.aboutText" class="atr-trip-time">{{ atrUi.tripResult.aboutText }}</span>
             <span class="atr-trip-meta">
               {{ atrUi.tripResult.totalStops }} {{ atrUi.tripResult.totalStops === 1 ? 'stop' : 'stops' }}

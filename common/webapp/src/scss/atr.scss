@@ -70,6 +70,10 @@
     border-style: dashed;
   }
 
+  &.atr-dimmed {
+    opacity: 0.25;
+  }
+
   &.atr-following {
     box-shadow: 0 0 0 3px #fff, 0 0 10px rgba(0, 0, 0, 0.85);
     transform: translate(-50%, -50%) scale(1.18);
@@ -558,6 +562,17 @@
 .atr-trip-meta {
   font-size: 0.84em;
   color: var(--theme-fg-light);
+}
+
+.atr-no-time .atr-trip-meta {
+  font-size: 1.05em;
+  font-weight: 700;
+  color: var(--theme-fg);
+}
+
+.atr-search-row:focus-within,
+.atr-trip-field:focus-within {
+  box-shadow: inset 2px 0 0 var(--theme-fg);
 }
 
 .atr-trip-next {

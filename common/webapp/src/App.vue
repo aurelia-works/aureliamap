@@ -3,7 +3,7 @@
     <FreeFlightMobileControls v-if="mapViewer.mapState === 'loaded' && appState.controls.state === 'free'" />
     <ZoomButtons v-if="showMapMenu && appState.controls.showZoomButtons && appState.controls.state !== 'free'" />
     <ControlBar />
-    <AtrTopBar v-if="showMapMenu && appState.atr.enabled" />
+    <AtrTopBar v-if="showMapMenu && appState.atr.enabled && (appState.atrUi.available || appState.atrUi.serverOffline)" />
     <div v-if="mapViewer.mapState !== 'loaded'" class="map-state-message">{{ $t("map." + mapViewer.mapState) }}</div>
     <MainMenu :menu="appState.menu" />
   </div>

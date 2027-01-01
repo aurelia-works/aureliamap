@@ -115,9 +115,15 @@ function buildRouteShapeIndex(route, stationById) {
     for (let i = 1; i < shape.length; i++) {
         cumLen[i] = cumLen[i - 1] + dist3D(shape[i - 1], shape[i]);
     }
+    const calls = route.calls;
+    const platforms = route.platforms || [];
+    // the server says where in the shape each platform is
+    if (Array.isArray(calls) && calls.length >= platforms.length && calls.every((call, i) => Number.isInteger(call) && call < shape.length && call >= (calls[i - 1] || 0))) {
+        return {shape, cumLen, platIndices: calls.slice(0, platforms.length)};
+    }
     const platIndices = [];
     let cursor = 0;
-    for (const p of route.platforms || []) {
+    for (const p of platforms) {
         const c = stationCoords(stationById.get(p.stationId), p);
         if (!c) return null;
         const idx = nearestShapeIndex(shape, c, cursor);
@@ -179,6 +185,21 @@ export function sliceLegShape(route, fromStationId, toStationId, stationById) {
         return combined.length >= 2 ? combined : shape;
     }
     return shape;
+}
+
+/**
+ * What tells a train of this route in this direction from the ones going back.
+ */
+function boardingOf(route, platformIndex, stationById, nameMode) {
+    const platforms = route.platforms || [];
+    const ahead = new Set(platforms.slice(platformIndex + 1).map(p => p.stationId));
+    const loop = route.circular || route.loop;
+    return {
+        platform: String((platforms[platformIndex] || {}).name || ""),
+        route: String(route.name || ""),
+        behindNames: loop ? [] : platforms.slice(0, platformIndex + 1).filter(p => !ahead.has(p.stationId))
+            .map(p => pickName((stationById.get(p.stationId) || {}).name, nameMode)).filter(Boolean),
+    };
 }
 
 function isStationClosed(station, closedSet) {
@@ -284,6 +305,7 @@ export function planTrip(network, fromId, toId, options = {}) {
             if (isStationClosed(sFrom, closedSet) || isStationClosed(sTo, closedSet)) return;
 
             let seconds = null;
+            const measured = !!durations && isFiniteCoord(durations[iFrom]) && durations[iFrom] > 0;
             if (durations && isFiniteCoord(durations[iFrom]) && durations[iFrom] > 0) {
                 seconds = durations[iFrom];
             } else {
@@ -308,7 +330,9 @@ export function planTrip(network, fromId, toId, options = {}) {
             addEdge(pFrom.stationId, {
                 toId: pTo.stationId,
                 routeId: route.id,
+                platformIndex: iFrom,
                 seconds,
+                measured,
             });
         };
 
@@ -379,7 +403,9 @@ export function planTrip(network, fromId, toId, options = {}) {
                 fromId: cur.stationId,
                 toId: edge.toId,
                 routeId: edge.routeId,
+                platformIndex: edge.platformIndex,
                 seconds: edge.seconds,
+                measured: edge.measured,
                 isTransfer,
             });
             heap.push({
@@ -468,6 +494,7 @@ export function planTrip(network, fromId, toId, options = {}) {
                 routeKey: route ? routeKey(route) : step.routeId,
                 routeName: route ? pickName(route.name, nameMode) : "",
                 routeNumber: (route && route.number) || "",
+                boarding: route ? boardingOf(route, step.platformIndex, stationById, nameMode) : null,
                 color: (route && route.color) || "888888",
                 fromId: step.fromId,
                 toId: step.toId,
@@ -499,7 +526,8 @@ export function planTrip(network, fromId, toId, options = {}) {
 
     const changes = Math.max(0, legs.length - 1);
     const estimateSeconds = goalState.hasTime ? Math.round(goalState.seconds) : null;
-    const aboutMinutes = estimateSeconds !== null ? Math.max(1, Math.round(estimateSeconds / 60)) : null;
+    // rail speeds differ many times over, so a time worked out from distance only ranks the routes and is never shown
+    const aboutMinutes = estimateSeconds !== null && steps.every(step => step.measured) ? Math.max(1, Math.round(estimateSeconds / 60)) : null;
 
     return {
         found: true,
@@ -549,7 +577,7 @@ export function resolveStationParam(network, idParam, nameParam, nameMode = "lat
 }
 
 /**
- * Matches the soonest upcoming departure at the origin station for the trip's first leg.
+ * Matches the soonest upcoming departure at the origin station for the trip's first leg: this line, this direction, this platform.
  *
  * @param {object|null} response /mtr/api/map/arrivals response
  * @param {number} receivedAt
@@ -559,21 +587,17 @@ export function resolveStationParam(network, idParam, nameParam, nameMode = "lat
  * @returns {object|null}
  */
 export function matchNextDeparture(response, receivedAt, now, firstLeg, nameMode = "latin") {
-    if (!response || !firstLeg) return null;
-    const rows = arrivalRows(response, receivedAt, now, nameMode);
-    if (rows.length === 0) return null;
-
-    const legRouteFolded = foldText(firstLeg.routeName);
-    const legNum = String(firstLeg.routeNumber || "").trim().toLowerCase();
-    const legColor = "#" + String(firstLeg.color || "").toLowerCase().padStart(6, "0");
-
-    const matching = rows.filter(row => {
-        if (row.terminating) return false;
-        if (legRouteFolded && foldText(row.route) === legRouteFolded) return true;
-        if (legNum && String(row.number || "").trim().toLowerCase() === legNum) return true;
-        if (row.color && row.color.toLowerCase() === legColor) return true;
-        return false;
+    if (!response || !response.data || !firstLeg) return null;
+    const boarding = firstLeg.boarding || {platform: "", route: firstLeg.routeName || "", behindNames: []};
+    const line = foldText(pickName(boarding.route, nameMode));
+    const behind = new Set((boarding.behindNames || []).map(name => foldText(name)));
+    const arrivals = (response.data.arrivals || []).filter(arrival => {
+        const name = String(arrival.routeName || "");
+        // the text after "||" names the direction, so when both have one it has to be the same
+        const sameRoute = name.includes("||") && boarding.route.includes("||") ? name === boarding.route : foldText(pickName(name, nameMode)) === line;
+        return sameRoute && !arrival.isTerminating
+            && (!boarding.platform || !arrival.platformName || String(arrival.platformName) === boarding.platform)
+            && !behind.has(foldText(pickName(arrival.destination, nameMode)));
     });
-
-    return matching[0] || null;
+    return arrivalRows({...response, data: {...response.data, arrivals}}, receivedAt, now, nameMode)[0] || null;
 }
