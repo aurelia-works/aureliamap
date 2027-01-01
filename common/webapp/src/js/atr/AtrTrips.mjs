@@ -133,6 +133,11 @@ function buildRouteShapeIndex(route, stationById) {
     return {shape, cumLen, platIndices};
 }
 
+function isRing(route) {
+    const platforms = route.platforms || [];
+    return !!(route.circular || route.loop) || (platforms.length > 1 && platforms[0].stationId === platforms[platforms.length - 1].stationId);
+}
+
 /**
  * Slices a route's shape polyline between two stations on a leg.
  * Handles both linear routes and loop wrap-around legs.
@@ -163,7 +168,7 @@ export function sliceLegShape(route, fromStationId, toStationId, stationById) {
             break;
         }
     }
-    const wrapped = toIdx < 0 && (route.circular || route.loop || (platforms.length > 1 && platforms[0].stationId === platforms[platforms.length - 1].stationId));
+    const wrapped = toIdx < 0 && isRing(route);
     if (wrapped) {
         toIdx = platforms.findIndex(p => p.stationId === toStationId);
     }
@@ -187,19 +192,29 @@ export function sliceLegShape(route, fromStationId, toStationId, stationById) {
     return shape;
 }
 
+/** Where a train on this route can still be going once it has served the trip; nothing when it does not serve it. */
+function servedBeyond(route, fromId, toId) {
+    const ids = (route.platforms || []).map(p => p.stationId);
+    const from = ids.indexOf(fromId);
+    if (from < 0 || !ids.includes(toId)) return [];
+    if (isRing(route)) return ids;
+    const to = ids.indexOf(toId, from + 1);
+    return to < 0 ? [] : ids.slice(to);
+}
+
 /**
  * What tells a train that serves this leg from the line's other trains at the same platform: the ones going back,
- * those for another branch, and those that turn round before the stop.
+ * those for another branch, and those that turn round before the stop. Arrivals name only the line and the end station.
  */
-function boardingOf(route, routes, platformIndex, stopCount, stationById, nameMode) {
-    const platforms = route.platforms || [];
-    const names = list => (list || []).map(p => foldText(pickName((stationById.get(p.stationId) || {}).name, nameMode))).filter(Boolean);
-    const reached = new Set(names(route.circular || route.loop ? platforms : platforms.slice(platformIndex + stopCount)));
+function boardingOf(leg, route, routes, stationById, nameMode) {
     const line = routeKey(route);
+    const sameLine = routes.filter(other => routeKey(other) === line);
+    const names = ids => ids.map(id => foldText(pickName((stationById.get(id) || {}).name, nameMode))).filter(Boolean);
+    const reached = new Set(names(sameLine.flatMap(other => servedBeyond(other, leg.fromId, leg.toId))));
     return {
-        platform: String((platforms[platformIndex] || {}).name || ""),
+        platform: String(((route.platforms || [])[leg.platformIndex] || {}).name || ""),
         route: String(route.name || ""),
-        wrongWay: routes.filter(other => routeKey(other) === line).flatMap(other => names(other.platforms)).filter(name => !reached.has(name)),
+        wrongWay: names(sameLine.flatMap(other => (other.platforms || []).map(p => p.stationId))).filter(name => !reached.has(name)),
     };
 }
 
@@ -516,7 +531,7 @@ export function planTrip(network, fromId, toId, options = {}) {
         leg.toName = pickName((stationById.get(leg.toId) || {}).name, nameMode);
         leg.stopNames = leg.stops.map(id => pickName((stationById.get(id) || {}).name, nameMode));
         leg.stopCount = leg.stops.length - 1;
-        leg.boarding = route ? boardingOf(route, routes, leg.platformIndex, leg.stopCount, stationById, nameMode) : null;
+        leg.boarding = route ? boardingOf(leg, route, routes, stationById, nameMode) : null;
         leg.shapeSlice = route ? sliceLegShape(route, leg.fromId, leg.toId, stationById) : [];
         if (leg.estimateSeconds !== null) {
             leg.estimateSeconds = Math.round(leg.estimateSeconds);

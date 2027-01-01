@@ -26,6 +26,6 @@
   "gate": [
     {"run": ["npm", "ci", "--prefer-offline", "--no-audit", "--no-fund"], "cwd": "common/webapp", "timeout": 300},
     {"run": ["npm", "run", "build"], "cwd": "common/webapp", "timeout": 300},
-    {"run": ["npm", "test"], "cwd": "common/webapp", "count": "pass (\\d+)", "min": 37, "timeout": 120}
+    {"run": ["npm", "test"], "cwd": "common/webapp", "count": "pass (\\d+)", "min": 40, "timeout": 120}
   ]
 }
