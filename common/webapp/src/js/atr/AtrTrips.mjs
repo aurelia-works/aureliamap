@@ -210,10 +210,13 @@ function boardingOf(leg, route, routes, stationById, nameMode) {
     const line = routeKey(route);
     const sameLine = routes.filter(other => routeKey(other) === line);
     const names = ids => ids.map(id => foldText(pickName((stationById.get(id) || {}).name, nameMode))).filter(Boolean);
-    const reached = new Set(names(sameLine.flatMap(other => servedBeyond(other, leg.fromId, leg.toId))));
+    const beyond = new Map(sameLine.map(other => [other, servedBeyond(other, leg.fromId, leg.toId)]));
+    const reached = new Set(names([...beyond.values()].flat()));
+    const serving = new Set(sameLine.filter(other => beyond.get(other).length > 0).map(other => String(other.name || "")));
     return {
         platform: String(((route.platforms || [])[leg.platformIndex] || {}).name || ""),
         route: String(route.name || ""),
+        otherRoutes: sameLine.map(other => String(other.name || "")).filter(name => !serving.has(name)),
         wrongWay: names(sameLine.flatMap(other => (other.platforms || []).map(p => p.stationId))).filter(name => !reached.has(name)),
     };
 }
@@ -605,14 +608,14 @@ export function resolveStationParam(network, idParam, nameParam, nameMode = "lat
  */
 export function matchNextDeparture(response, receivedAt, now, firstLeg, nameMode = "latin") {
     if (!response || !response.data || !firstLeg) return null;
-    const boarding = firstLeg.boarding || {platform: "", route: firstLeg.routeName || "", wrongWay: []};
+    const boarding = firstLeg.boarding || {platform: "", route: firstLeg.routeName || "", otherRoutes: [], wrongWay: []};
     const line = foldText(pickName(boarding.route, nameMode));
     const wrongWay = new Set(boarding.wrongWay);
+    // the text after "||" tells the routes of a line apart, so a route that does not serve the trip is known by its full name
+    const otherRoutes = new Set(boarding.otherRoutes);
     const arrivals = (response.data.arrivals || []).filter(arrival => {
         const name = String(arrival.routeName || "");
-        // the text after "||" names the direction, so when both have one it has to be the same
-        const sameRoute = name.includes("||") && boarding.route.includes("||") ? name === boarding.route : foldText(pickName(name, nameMode)) === line;
-        return sameRoute && !arrival.isTerminating
+        return !arrival.isTerminating && foldText(pickName(name, nameMode)) === line && !otherRoutes.has(name)
             && (!boarding.platform || !arrival.platformName || String(arrival.platformName) === boarding.platform)
             && !wrongWay.has(foldText(pickName(arrival.destination, nameMode)));
     });

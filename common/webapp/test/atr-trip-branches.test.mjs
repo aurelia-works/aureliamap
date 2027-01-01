@@ -24,6 +24,19 @@ test("on the shared part of a forked line both branches count, and trains back d
     assert.deepEqual(shown(fork, "Cedar", "Birch"), ["Ash", "Birch"]);
 });
 
+test("branches told apart by the text after the line's name both count, and the way back does not", () => {
+    const routes = [route("a", ["Ash", "Birch", "Cedar"], {name: "Red||Cedar"}), route("b", ["Ash", "Birch", "Dale"], {name: "Red||Dale"}), route("c", ["Dale", "Birch", "Ash"], {name: "Red||Ash"})];
+    const arrival = (routeName, destination, minutes) => ({routeName, destination, platformName: "1", arrival: NOW + minutes * 60_000, departure: NOW + minutes * 60_000 + 10_000, realtime: true});
+    const next = (from, to) => {
+        const network = {stations: ["Ash", "Birch", "Cedar", "Dale"].map(station), routes};
+        const arrivals = [arrival("Red||Ash", "Ash", 1), arrival("Red||Dale", "Dale", 2), arrival("Red||Cedar", "Cedar", 12)];
+        return matchNextDeparture({currentTime: NOW, data: {currentTime: NOW, arrivals}}, NOW, NOW, planTrip(network, from, to).legs[0]).destination;
+    };
+    assert.equal(next("Ash", "Birch"), "Dale");
+    assert.equal(next("Birch", "Cedar"), "Cedar");
+    assert.equal(next("Birch", "Ash"), "Ash");
+});
+
 test("past the fork only the branch of the trip counts", () => {
     assert.deepEqual(shown(fork, "Birch", "Dale"), ["Dale"]);
     assert.deepEqual(shown(fork, "Birch", "Ash"), ["Ash"]);
