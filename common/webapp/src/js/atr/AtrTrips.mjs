@@ -188,17 +188,18 @@ export function sliceLegShape(route, fromStationId, toStationId, stationById) {
 }
 
 /**
- * What tells a train of this route in this direction from the ones going back.
+ * What tells a train that serves this leg from the line's other trains at the same platform: the ones going back,
+ * those for another branch, and those that turn round before the stop.
  */
-function boardingOf(route, platformIndex, stationById, nameMode) {
+function boardingOf(route, routes, platformIndex, stopCount, stationById, nameMode) {
     const platforms = route.platforms || [];
-    const ahead = new Set(platforms.slice(platformIndex + 1).map(p => p.stationId));
-    const loop = route.circular || route.loop;
+    const names = list => (list || []).map(p => foldText(pickName((stationById.get(p.stationId) || {}).name, nameMode))).filter(Boolean);
+    const reached = new Set(names(route.circular || route.loop ? platforms : platforms.slice(platformIndex + stopCount)));
+    const line = routeKey(route);
     return {
         platform: String((platforms[platformIndex] || {}).name || ""),
         route: String(route.name || ""),
-        behindNames: loop ? [] : platforms.slice(0, platformIndex + 1).filter(p => !ahead.has(p.stationId))
-            .map(p => pickName((stationById.get(p.stationId) || {}).name, nameMode)).filter(Boolean),
+        wrongWay: routes.filter(other => routeKey(other) === line).flatMap(other => names(other.platforms)).filter(name => !reached.has(name)),
     };
 }
 
@@ -494,7 +495,7 @@ export function planTrip(network, fromId, toId, options = {}) {
                 routeKey: route ? routeKey(route) : step.routeId,
                 routeName: route ? pickName(route.name, nameMode) : "",
                 routeNumber: (route && route.number) || "",
-                boarding: route ? boardingOf(route, step.platformIndex, stationById, nameMode) : null,
+                platformIndex: step.platformIndex,
                 color: (route && route.color) || "888888",
                 fromId: step.fromId,
                 toId: step.toId,
@@ -515,6 +516,7 @@ export function planTrip(network, fromId, toId, options = {}) {
         leg.toName = pickName((stationById.get(leg.toId) || {}).name, nameMode);
         leg.stopNames = leg.stops.map(id => pickName((stationById.get(id) || {}).name, nameMode));
         leg.stopCount = leg.stops.length - 1;
+        leg.boarding = route ? boardingOf(route, routes, leg.platformIndex, leg.stopCount, stationById, nameMode) : null;
         leg.shapeSlice = route ? sliceLegShape(route, leg.fromId, leg.toId, stationById) : [];
         if (leg.estimateSeconds !== null) {
             leg.estimateSeconds = Math.round(leg.estimateSeconds);
@@ -588,16 +590,16 @@ export function resolveStationParam(network, idParam, nameParam, nameMode = "lat
  */
 export function matchNextDeparture(response, receivedAt, now, firstLeg, nameMode = "latin") {
     if (!response || !response.data || !firstLeg) return null;
-    const boarding = firstLeg.boarding || {platform: "", route: firstLeg.routeName || "", behindNames: []};
+    const boarding = firstLeg.boarding || {platform: "", route: firstLeg.routeName || "", wrongWay: []};
     const line = foldText(pickName(boarding.route, nameMode));
-    const behind = new Set((boarding.behindNames || []).map(name => foldText(name)));
+    const wrongWay = new Set(boarding.wrongWay);
     const arrivals = (response.data.arrivals || []).filter(arrival => {
         const name = String(arrival.routeName || "");
         // the text after "||" names the direction, so when both have one it has to be the same
         const sameRoute = name.includes("||") && boarding.route.includes("||") ? name === boarding.route : foldText(pickName(name, nameMode)) === line;
         return sameRoute && !arrival.isTerminating
             && (!boarding.platform || !arrival.platformName || String(arrival.platformName) === boarding.platform)
-            && !behind.has(foldText(pickName(arrival.destination, nameMode)));
+            && !wrongWay.has(foldText(pickName(arrival.destination, nameMode)));
     });
     return arrivalRows({...response, data: {...response.data, arrivals}}, receivedAt, now, nameMode)[0] || null;
 }

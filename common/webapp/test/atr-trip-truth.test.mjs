@@ -63,6 +63,25 @@ test("the trip is drawn where the server says the platforms are", () => {
     assert.deepEqual(sliceLegShape(route, "B", "C", new Map()), [[1000, 64, 0], [2000, 64, 0]]);
 });
 
+test("a train for the other branch, or one that turns back before the stop, is not the next train", () => {
+    const names = {A: "Ash", B: "Birch", C: "Cedar", D: "Dale", E: "Elm"};
+    const stations = Object.entries(names).map(([id, name], i) => ({id, name, x: i * 500, z: 0}));
+    const route = (id, stops) => ({id, name: "Red Line", number: "1", color: "FF0000", platforms: [...stops].map(stationId => ({stationId, name: "1", y: 64}))});
+    const network = {stations, routes: [route("elm", "ABCE"), route("dale", "ABD"), route("short", "ABC")]};
+    const leg = planTrip(network, "A", "E").legs[0];
+    const next = (...to) => matchNextDeparture(answer(...to.map((name, i) => arrival("Red Line", name, "1", 60 * (i + 1)))), NOW, NOW, leg)?.destination;
+    assert.equal(next("Dale", "Cedar", "Elm"), "Elm");
+    assert.equal(next("Dale"), undefined);
+    assert.equal(next("Elm via the harbour"), "Elm via the harbour", "a text of the owner's own says nothing against it");
+});
+
+test("two stations of one name at both ends don't hide the train", () => {
+    const network = line();
+    network.stations[0].name = network.stations[2].name = "Central";
+    const leg = planTrip(network, "B", "C").legs[0];
+    assert.equal(matchNextDeparture(answer(arrival("Red Line||East", "Central", "1", 60)), NOW, NOW, leg)?.destination, "Central");
+});
+
 /** The real layer with a stand-in page, in which only time and the server are made up. */
 async function withLayer(t, {search = "", fetch}) {
     const folder = await mkdtemp(join(tmpdir(), "atr-layer-"));

@@ -122,7 +122,6 @@ export class AtrLayer {
         this.network = null;
         if (this.ui) {
             this.ui.networkReady = false;
-            this.ui.serverOffline = false;
         }
         this.applyVisibility();
         if (!map || !this.settings.enabled) return;
